@@ -2,11 +2,22 @@
 
 小米 12S（mayfly，SM8475）运行 iOS 26.6.2（23G90）的 HakiOS 移植开发仓库。
 
-本仓库只记录开发计划、设备输入和移植记录，不包含 Apple 固件、IPSW、系统镜像或设备私有数据。所有真机测试只使用 `fastboot boot` 临时启动，不写入分区。
+本仓库只记录开发计划、设备输入和移植记录，不包含 Apple 固件、IPSW、系统镜像或设备私有数据。开发与验证阶段的真机测试只使用 `fastboot boot` 临时启动，不写入分区；最终目标是让 iOS 26.6.2 持久化运行在 mayfly 上，持久化部署需在临时启动验证通过后单独设计和确认。
+
+## 本地输入
+
+- iOS 26.6.2（23G90）恢复镜像：`D:\Download\iPhone17,1_26.6.2_23G90_Restore.ipsw`（iPhone17,1，约 10.6 GiB）。
+- 该 IPSW 是 iPhone17,1 的恢复镜像，不是 mayfly 的官方固件；在本项目中作为 iOS 26.6.2 系统组件的本地来源，不能直接刷入 mayfly，也不纳入仓库。
 
 ## 目标
 
-在 HakiOS 新版 Darwin 26 内核（xnu-12377.121.6）上新增 mayfly 设备包，先完成 RAM-only 启动到 `launchd` / SpringBoard，再逐项启用 UFS 根卷、显示、触控、GPU、Wi-Fi、蓝牙和音频。
+最终目标：在小米 12S（mayfly）上持久化运行 iOS 26.6.2（23G90）。
+
+分阶段推进：
+
+1. 在 HakiOS 新版 Darwin 26 内核（xnu-12377.121.6）上新增 mayfly 设备包，先完成 RAM-only 启动到 `launchd` / SpringBoard。
+2. 逐项启用 UFS 根卷、显示、触控、GPU、Wi-Fi、蓝牙和音频。
+3. 在临时启动和外设验证稳定后，设计并验证持久化部署方案，使系统可从 mayfly 存储启动并持久运行。
 
 ## 为什么走 HakiOS 路线
 
@@ -25,7 +36,7 @@
 
 ## 当前状态
 
-- 已完成：确认 HakiOS common 支持 Darwin 26（23G90），确认 mayfly 有 iOS 16.5 实机先例，确认 HakiOS common 尚无 mayfly 设备包。
+- 已完成：确认 HakiOS common 支持 Darwin 26（23G90），确认 mayfly 有 iOS 16.5 实机先例，确认 HakiOS common 尚无 mayfly 设备包，已准备本地 iPhone17,1 iOS 26.6.2（23G90）恢复镜像。
 - 未验证：mayfly 在 HakiOS Darwin 26 上的启动、UFS、显示、触控、GPU、Wi-Fi、音频。
 - 还没开始：mayfly 设备包、UEFI 接线、loader 适配、内核启动验证。
 
@@ -89,12 +100,17 @@ tools/boards.py new mayfly --soc sm8475 --dts mayfly.dts --description "Xiaomi 1
 - 启动日志、屏幕截图、失败时的寄存器或 panic 信息。
 - 已完成、未验证、还没开始三项分开写。
 
+### 6. 持久化部署（最终阶段）
+
+在 RAM-only 启动和外设验证通过后，再设计持久化方案，包括 mayfly 的分区布局、引导链、UFS 写入、根卷与恢复机制。持久化会写入设备存储，必须在方案和恢复路径确认后单独执行；开发阶段的 `fastboot boot` 测试不写入分区。
+
 ## 已知风险
 
 - HakiOS common 的 Darwin 26 实机记录来自 Snapdragon 780G（无 PAC）设备；mayfly 是 arm64e/PAC 设备，PAC 路径需要单独验证。
 - HakiOS common 当前 SoC 列表没有 `sm8475`，mayfly 设备包需要新增 SoC 描述和必要的驱动适配。
 - mayfly 的 UFS、显示、触控、GPU、Wi-Fi、音频在 HakiOS iOS 16.5 上已有实机结果，但迁移到 Darwin 26 后需要重新验证接口和驱动。
-- 本仓库不包含 Apple 文件；构建前需要自行准备合法 IPSW 和固件。
+- 目标 IPSW 是 iPhone17,1 的恢复镜像，不是 mayfly 固件；系统组件与 mayfly 硬件/分区布局的适配，以及持久化引导链，都是额外风险。
+- 本仓库不包含 Apple 文件；构建时使用本地合法 IPSW（见“本地输入”），不将其提交到仓库。
 
 ## 目录规划
 
