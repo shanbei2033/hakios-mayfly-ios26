@@ -372,3 +372,101 @@ GPT (LUN 0)
 ### 本地输入
 
 - `D:\Download\iPhone17,1_26.6.2_23G90_Restore.ipsw`（约 10.6 GiB，iPhone17,1 恢复镜像，不入库）
+
+## 11. 本次开发进展
+
+本次已在 `D:\Project\hakios-mayfly-ios26\kernel`（`common`，基线 `af2c2899`；本地构建环境在 `work/`）完成以下主机侧开发，未执行任何 `fastboot flash`、分区写入或真机刷入：
+
+- 修复 `tools/devicetree.py` 对 vendor `qcom,cpufreq-hw-epss` 的解析：存在 `reg-names` 时只取 `freq-domainN`，不再把 `pdmem-domainN` 误算成频点域；已加 mayfly 布局回归测试。
+- 生成并校验 mayfly 设备包：`arch/arm64/boot/dts/mayfly/{board.dts,soc.dtsi,README.md}`。`board.dts` 已包含 `loader { }` 的直连 UFS/USB/EPSS 地址和 `uefi { }` 的 `fd-base = 0xA7100000`、`fd-size = 0x300000`、`header-version = 4`。
+- 实现 Android boot image v3/v4 支持：`arch/arm64/boot/mkboot.py` 支持 v0–v4，v3/v4 使用 4096 字节页，v4 写入 `signature_size = 0`；`tools/image.py` 可读取并重写 v3/v4，并保留原 `os_version`。
+- 实现 loader 直连路径：新增 `arch/arm64/boot/src/direct.c`，支持 ABL 遗留 UFS 控制器接管（只读、SMMU stream、GPT CRC 校验、块服务）、DWC3 USB 外设 fastboot 通道、EPSS 三域提频；`run.c`、`usb.c`、`commands.c`、`platform.h`、`loader.c` 已接入。
+- 增加直连配置校验：`tools/boards.py` 校验 `direct-ufs`/`direct-usb`/`direct-cpu` 所需地址、15 位 stream ID、页对齐和寄存器偏移；`workbench/boards_test.py` 覆盖合法生成与拒绝路径。
+- 使用本地 IPSW 的 `Firmware/all_flash/DeviceTree.d93ap.im4p` 生成真实 `arch/arm64/boot/identity.h`（`IDENTITY_PLATFORM_NAME = "t8140"`，1206×2622），重新构建 `arch/arm64/boot/loader.efi`（112128 字节），不再使用 placeholder identity。
+- 文档已补充：`arch/arm64/boot/README.md` 的 `src/direct.c` 与 direct loader 配置说明、`Documentation/porting.md` 的直连配置小节、`arch/arm64/boot/dts/mayfly/README.md` 的当前状态。
+
+主机验证结果：
+
+- `python3 workbench/boards_test.py`：100 tests OK
+- `python3 workbench/mkboot_test.py`：13 tests OK
+- `python3 workbench/image_test.py`：30 tests OK
+- `tools/boards.py check`：`3 boards, 3 SoCs: ok`
+- `arch/arm64/boot/build.sh`：成功
+- `git diff --check`：通过
+
+当前阻塞（进入真机测试前必须解决）：
+
+1. `firmware/mayfly/uefi/` 仍缺 `SILICIUM_UEFI.fd`、`BootShim.bin`、`device-tree.dtb`，无法生成 `fastboot boot` 用的 `boot.img`。本机 `D:\Project\UniXNU_mayfly\out\mayfly-menu\SILICIUM_UEFI.fd` 是 UniXNU 菜单固件，不含 HakiOS 的 `XnuLoader`/`XNUP` 接线，不能直接用于 HakiOS。
+2. `https://github.com/oosexgang/hakios-uefi.git` 当前不可访问（`Repository not found`），本机也未找到 HakiOS mayfly UEFI 的完整源码或三件套产物。
+3. 内核构建已推进到依赖阶段，但 WSL 缺少 `autoreconf`/`automake`，且当前用户无免密 sudo，无法继续生成 `mach.development.bcm2837`。
+4. `soc.dtsi` 仍缺显示时钟偏移 `gcc-disp-ahb-cbcr`、`dispcc-mdss-gdscr`、`dispcc-mdss-ahb-cbcr`；当前背光只能保持 `type = "soft"`。
+5. `features = <>;` 仍为空，尚未在真机验证任何驱动；首次测试应只使用 `fastboot boot`，不得写入分区。
+
+下一步：提供 HakiOS mayfly 的 UEFI 三件套（或可构建的 `hakios-uefi` 源码）后，放入 `firmware/mayfly/uefi/`，重新运行 `arch/arm64/boot/build.sh` 与 `tools/boards.py doctor mayfly`，再打包 `boot.img` 进行临时启动测试。
+
+## 12. 踩坑记录
+
+以下问题在本次开发中实际发生过，记录下来避免重复浪费时间：
+
+1. **工具调用参数写错，导致重复失败。** 在 PowerShell 环境里把 `shell` 设成 `bash`，命令里又调用 `wsl`，结果每次都返回 `wsl: command not found`。正确做法是：在 Windows 上直接执行 PowerShell 命令，或用 `shell: "wsl"` 并只写 Linux 命令；不要混用。
+2. **WSL 的 `/tmp` 不持久。** 在 `/tmp/edk2venv` 建好的 Python 虚拟环境会在后续调用中消失，导致 `No such file or directory`。EDK2 构建用的 venv 应放在持久目录，例如 `D:\Project\hakios-mayfly-ios26\work\edk2venv`（WSL 路径 `/mnt/d/Project/hakios-mayfly-ios26/work/edk2venv`）。
+3. **Windows 挂载导致补丁行尾不一致。** `hakios-mayfly/uefi/patches/mu-silicium-worktree.diff` 用 `patch -p1` 检查时因 CRLF 报 “different line endings”；改用 `git apply --ignore-whitespace` 可以正常应用。不要把行尾差异误判成内容冲突。
+4. **旧 mayfly 补丁与当前 Mu-Silicium 不完全匹配。** `mu-silicium-worktree.diff` 在 `SiliciumPkg.dsc.inc` 上有一处 hunk 冲突；`hakios-unicorn/uefi-unicorn/unicorn.patch` 可以干净应用，且包含 `XnuLoader`、`BootShim` payload 搬运和 `BootManagerLib` 接线，可作为当前构建基线。
+5. **Mu-Silicium 的 NuGet 依赖需要 Mono。** 直接运行 `stuart_update` 会因缺少 Mono 无法下载 `mu_nasm`。绕过方法是按 `hakios-unicorn/base/uefi/README.md` 的说明，用系统 `nasm`/`ndisasm` 建立 `Mu_Basecore/BaseTools/Bin/mu_nasm_extdep/Linux-x86-64/` 并写入 `extdep_state.yaml`。
+6. **blob-free 构建不能引用 `Binaries/mayfly`。** `mayfly.fdf` 里的 `!include Include/RAW.inc` 会要求 `Binaries/mayfly/RawFiles/SecParti.cfg`，而 blob-free 构建没有这些厂商 RAW 文件。应移除该 include，而不是去伪造厂商文件。
+7. **Mu-Silicium 子模块不完整会继续阻塞构建。** 当前构建已进入 EDK2 编译阶段，但 `Mu_Basecore/MdePkg/Library/BaseFdtLib/BaseFdtLib.inf` 需要 `libfdt/libfdt/fdt.c`，本机树缺少该子模块内容。需要先补齐 Mu-Silicium 的 `libfdt` 子模块，再继续生成 `SILICIUM_UEFI.fd`。
+8. **不要把 UniXNU 菜单固件当成 HakiOS UEFI。** `D:\Project\UniXNU_mayfly\out\mayfly-menu\SILICIUM_UEFI.fd` 是 UniXNU 菜单固件，不含 HakiOS 的 `XnuLoader`/`XNUP` 接线，不能直接用于 HakiOS 的 `fastboot boot` 镜像。
+9. **`hakios-uefi` 原地址已失效。** `https://github.com/oosexgang/hakios-uefi.git` 返回 `Repository not found`；当前可用的公开参考是 `zhouzhoublm/hakios-unicorn` 的 `uefi-unicorn/` 和 `cotunjr/hakios-mayfly` 的 `uefi/files/`。
+10. **内核构建依赖缺失不是代码错误。** `kernel/build.sh` 已推进到依赖阶段，但 WSL 缺少 `autoreconf`/`automake`，且当前用户没有免密 sudo，无法继续生成 `mach.development.bcm2837`。这属于本机构建环境问题，不应通过修改内核源码绕过。
+
+## 13. 最新进展（UEFI 产物已就绪）
+
+本节更新第 11 节中“UEFI 三件套缺失”的旧状态。`firmware/mayfly/uefi/` 现已存在 `SILICIUM_UEFI.fd`（3,145,728 字节）、`BootShim.bin`（112 字节）和 `device-tree.dtb`（480,692 字节）；`SILICIUM_UEFI.fd` 与 Mu-Silicium 构建树产物哈希一致，构建树包含 `XnuLoader`/`XNUP` 接线。`BootShim.bin` 在偏移 `0x38` 含 `ARMd`，`text_offset = 0xA7100000`、`image_size = 0x300000`；`device-tree.dtb` 魔数为 `d00dfeed`。
+
+`python3 tools/boards.py doctor mayfly` 已通过（仅剩 `soc.dtsi` 显示时钟偏移待填），`python3 tools/boards.py check` 输出 `3 boards, 3 SoCs: ok`；两个仓库的 `git diff --check` 均通过。当前仓库树中尚未见 `mach.development.*` 或 `boot.img`，内核构建与 `boot.img` 打包仍待完成/验证。
+
+## 14. 最新进展（内核已构建，`boot.img` 已打包）
+
+本节更新第 13 节中“内核构建与 `boot.img` 打包仍待完成”的状态。以下均为主机侧操作，未执行任何 `fastboot flash`、分区写入或真机刷入。
+
+### 14.1 内核构建
+
+WSL（Ubuntu 24.04）中把 `apt-root/usr/bin`（autoconf 2.71 / automake 1.16.5）与 `apt-root/usr/lib/llvm-20/bin`（clang 20.1.2、ld64.lld）加入 `PATH` / `XNU_CLANG_DIR` 后，`kernel/build.sh -j20` 从上次中断处增量续跑并成功链接：
+
+- 产物：`xnu-12377-hakios/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837`，18,492,552 字节，Mach-O 64-bit arm64，`__TEXT` 起始 `0xfffffff007004000`，入口 `0xfffffff0075824a8`。
+- 链接器为 LLVM 的 `ld64.lld` + `kernel/host/llvm/place-kernel.py`（`place-kernel: at 0xfffffff007004000, 109413 pointers moved`）。按 `Documentation/building.md`，该链接方式用于编译/链接检查，团队真机内核用 theos 的 cctools `ld64` 链接；本机没有 theos，因此这是当前可用的内核产物，真机行为仍需验证。
+- 构建日志：`D:\Project\hakios-mayfly-ios26\work\kbuild.out`。
+
+### 14.2 打包链修复
+
+首次 `tools/image.py build --board mayfly --defconfig phone_first` 打出的 `boot.img` 有三处会让真机启动失败，已修复：
+
+1. **loader 的 payload 基址**：`arch/arm64/boot/loader.efi` 之前按默认 `PAYLOAD_BASE=0xF0000000` 编译，而 mayfly 的 payload 在 `0xB0000000`。已用 `LOADER_CFLAGS="-DPAYLOAD_BASE=0xB0000000ULL" arch/arm64/boot/build.sh` 重建（111,104 字节，sha256 `12a31c29…`）。
+2. **BootShim 不搬运 payload**：`firmware/mayfly/uefi/BootShim.bin` 之前是不带 `-DPAYLOAD_BASE` 的 112 字节版本，只搬 FD。已用 `-DREQUIRES_KERNEL_HEADER=1 -DFD_BASE=0xa7100000 -DFD_SIZE=0x300000 -DPAYLOAD_BASE=0xB0000000` 重建为 192 字节（sha256 `6464fa20…`），并补上“FD 已在目标地址时从 `FD_BASE+FD_SIZE` 继续找 payload”的分支（参考 UniXNU 的 `0001-mayfly-bootshim-payload-mailbox.patch`）。
+3. **shim 头的 `image_size` 与 v4 签名页**：`mkboot.py` 现在在设备包声明 `uefi { image-size-covers-payload; }` 时把 shim 的 ARM64 `image_size` 写成覆盖整个 blob 的值（向上取整 4 KiB），并在 v4 头写 `signature_size = 4096`、在 ramdisk 后补一页全零签名页，与 Android `mkbootimg.py` 一致。`tools/boards.py` 的 `uefi` schema 与 `_template/board.dts` 已同步；`workbench/mkboot_test.py` 增加对应断言。
+
+### 14.3 产物
+
+`build/images/mayfly/`（`phone_first`）：
+
+- `boot.img`：8,007,680 字节，`ANDROID!`，header v4，`header_size = 1584`，`signature_size = 4096`，`os_version = 0`，4 KiB 页；gzip 解压后 21,749,840 字节 = shim 192 + UEFI 0x300000 + payload 18,603,920，尾部 480,692 字节 DTB（`d00dfeed`）；shim `text_offset = 0xa7100000`、`image_size = 0x14bf000`、`ARMd` 在偏移 56；payload 以 `XNUP` 开头。
+- `mayfly.payload`：18,603,912 字节，含 `loader.efi`（111,104 字节，内置 Apple identity）、`kernel`（18,492,552 字节）、`cmdline`（`-v systrace=1 cpus=1 gpu=0 metal=0 wifi=0 cpufreq=0 ddr=0 adsp=0 sound=0 cam=0 haptic=0 sensors=0 backlight=0 touchscreen=0 buttons=0 battery=0`）。
+- `manifest.json`、`README.md`。
+
+`firmware/mayfly/uefi/SILICIUM_UEFI.fd`（3,145,728 字节）已核实：解压后的 FV 含 `XnuLoader` 的 XNUP 魔数校验（`movz w9,#0x4e58` / `movk w9,#0x5055,lsl16`）与 `0xB0000000` 基址（`movz w8,#0xb000,lsl16`），即它从 `0xB0000000` 读取 payload 并 `LoadImage` 其中的 `loader.efi`。该 FD 是 UniXNU 的 Mu-Silicium 构建（含 `XNULOADER LOG v1`），不是 HakiOS 原版 `XnuLoader`，但接线地址与 HakiOS loader 约定一致。
+
+### 14.4 主机验证
+
+- `python3 workbench/boards_test.py`：100 tests OK
+- `python3 workbench/mkboot_test.py`：14 tests OK
+- `python3 workbench/image_test.py`：30 tests OK
+- `python3 tools/boards.py check`：`3 boards, 3 SoCs: ok`
+- `python3 tools/boards.py doctor mayfly`：通过（仅剩 `soc.dtsi` 三处显示时钟偏移待填）
+- `git diff --check`：通过
+
+### 14.5 尚未完成
+
+- **真机 `fastboot boot` 未执行**：本机 `adb devices` 与 `fastboot devices` 均为空，没有检测到已连接的 mayfly。连接后应只执行 `fastboot boot build/images/mayfly/boot.img`（临时启动，不写分区），并抓取屏幕/日志。
+- 内核由 LLVM `ld64.lld` 链接，团队真机内核用 theos cctools `ld64`；若真机不启动，优先怀疑链接布局而非设备包。
+- `soc.dtsi` 仍缺 `gcc-disp-ahb-cbcr`、`dispcc-mdss-gdscr`、`dispcc-mdss-ahb-cbcr`，背光仍为 `soft`。
+- `features = <>;` 仍为空，尚未在真机验证任何驱动。
